@@ -192,6 +192,12 @@ class BackendSimulator {
         return this.snapshot();
       }
 
+      case "update_frame_pixels": {
+        this.isMaterialized = true;
+        this.pushUndo();
+        return this.snapshot();
+      }
+
       case "insert_frames": {
         const index = Number(args.index);
         const paths = (args.imgPaths as string[]) ?? [];
@@ -341,6 +347,12 @@ describe("E2E Full 6-Step Application Workflow", () => {
       playbackSpeed: 1,
       loopPlayback: true,
       isExportOpen: false,
+      activeTool: "pan",
+      magicTolerance: 32,
+      magicContiguous: true,
+      eraserShape: "circle",
+      eraserSize: 24,
+      isDirty: false,
     });
 
     if (typeof URL.createObjectURL !== "function") {
@@ -451,6 +463,14 @@ describe("E2E Full 6-Step Application Workflow", () => {
     await waitFor(() => {
       expect(screen.getByText("Timeline (4 frames)")).toBeInTheDocument();
     });
+
+    // Viewport background eraser shortcuts & tool UI
+    fireEvent.keyDown(window, { key: "w" });
+    expect(useEditorStore.getState().activeTool).toBe("magic-erase");
+    fireEvent.keyDown(window, { key: "e" });
+    expect(useEditorStore.getState().activeTool).toBe("brush-erase");
+    fireEvent.keyDown(window, { key: "v" });
+    expect(useEditorStore.getState().activeTool).toBe("pan");
 
     // Step 6: Open ExportModal via Ctrl+S, configure options, Save As, verify SaveStats
     fireEvent.keyDown(window, { key: "s", ctrlKey: true });

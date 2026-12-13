@@ -381,6 +381,36 @@ impl DocumentState {
         Ok(self.timeline_snapshot())
     }
 
+    pub fn update_frame_rgba(
+        &mut self,
+        frame_id: u64,
+        rgba: Vec<u8>,
+    ) -> Result<TimelineSnapshot, String> {
+        self.materialize_if_needed()?;
+        let expected_len = (self.canvas_width as usize)
+            .checked_mul(self.canvas_height as usize)
+            .and_then(|px| px.checked_mul(4))
+            .ok_or_else(|| "Canvas dimensions overflow".to_string())?;
+        if rgba.len() != expected_len {
+            return Err(format!(
+                "Frame pixel buffer length mismatch: expected {}, got {}",
+                expected_len,
+                rgba.len()
+            ));
+        }
+
+        let pos = self
+            .frames
+            .iter()
+            .position(|f| f.id == frame_id)
+            .ok_or_else(|| format!("Frame id {frame_id} not found"))?;
+
+        self.push_undo_snapshot();
+        self.frames[pos].rgba = Arc::new(rgba);
+        self.invalidate_thumbnails_for(frame_id);
+        Ok(self.timeline_snapshot())
+    }
+
     pub fn insert_frames(
         &mut self,
         index: usize,
@@ -676,5 +706,51 @@ mod tests {
         let _ = std::fs::remove_file(&png_path);
         assert_eq!(inserted.frames.len(), 3);
         assert_eq!(inserted.frames[1].duration_ms, 222);
+    }
+
+    #[test]
+    fn update_frame_rgba_validates_and_supports_undo_redo() {
+        let f0 = vec![255u8; 4 * 4 * 4];
+        let bytes = Arc::new(encode_test_animated_webp(4, 4, 0, &[(&f0, 100)]));
+        let mut doc = DocumentState::from_bytes(Some("erase.webp".into()), bytes).unwrap();
+        let id0 = doc.inspect_frames[0].id;
+
+        // Prime thumbnail cache before editing
+        let thumb_before = doc.get_thumbnail_png(id0, 64).expect("thumb before");
+
+        // Reject invalid length
+        let err = doc
+            .update_frame_rgba(id0, vec![0u8; 12])
+            .expect_err("should reject wrong buffer length");
+        assert!(err.contains("length mismatch"));
+
+        // Erase top-left 2 pixels to transparent
+        let mut edited = doc.get_frame_bytes(id0, false).unwrap();
+        edited[0..8].fill(0);
+        let snap = doc.update_frame_rgba(id0, edited).expect("update rgba");
+        assert!(snap.is_materialized);
+        assert!(snap.can_undo);
+        assert!(!snap.can_redo);
+
+        let updated_px = doc.get_frame_bytes(id0, false).unwrap();
+        assert_eq!(&updated_px[0..8], &[0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(&updated_px[8..12], &[255, 255, 255, 255]);
+
+        // Thumbnail cache was invalidated and reflects updated frame
+        let thumb_after = doc.get_thumbnail_png(id0, 64).expect("thumb after");
+        assert_ne!(thumb_before, thumb_after);
+
+        // Undo restores original pixels
+        let undo_snap = doc.undo().expect("undo rgba edit");
+        assert!(!undo_snap.can_undo);
+        assert!(undo_snap.can_redo);
+        let restored = doc.get_frame_bytes(id0, false).unwrap();
+        assert_eq!(&restored[0..4], &[255, 255, 255, 255]);
+
+        // Redo reapplies erased pixels
+        let redo_snap = doc.redo().expect("redo rgba edit");
+        assert!(redo_snap.can_undo);
+        let re_erased = doc.get_frame_bytes(id0, false).unwrap();
+        assert_eq!(&re_erased[0..8], &[0, 0, 0, 0, 0, 0, 0, 0]);
     }
 }

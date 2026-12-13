@@ -6,6 +6,7 @@ import {
   exportFrame,
   replaceFrame,
   insertFrames,
+  updateFramePixels,
   updateTimeline,
   undo,
   redo,
@@ -154,6 +155,13 @@ describe("IPC Bridge", () => {
       durationMs: 120,
       fitMode: "PadCenter",
     });
+
+    await updateFramePixels(2, new Uint8Array([1, 2, 3, 4]));
+    expect(mockedInvoke).toHaveBeenCalledWith(
+      "update_frame_pixels",
+      new Uint8Array([1, 2, 3, 4]),
+      { headers: { "x-frame-id": "2" } }
+    );
 
     await updateTimeline({ type: "Reorder", from_index: 0, to_index: 1 });
     expect(mockedInvoke).toHaveBeenCalledWith("update_timeline", {

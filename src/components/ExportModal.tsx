@@ -15,6 +15,7 @@ export function ExportModal() {
   const document = useEditorStore((s) => s.document);
   const isExportOpen = useEditorStore((s) => s.isExportOpen);
   const setExportOpen = useEditorStore((s) => s.setExportOpen);
+  const markSaved = useEditorStore((s) => s.markSaved);
 
   const [lossless, setLossless] = useState(true);
   const [quality, setQuality] = useState(90);
@@ -35,24 +36,19 @@ export function ExportModal() {
       setStats(null);
       setSaveError(null);
     }
-  }, [isExportOpen, document?.file_path]);
+    // Reset modal feedback only when opening the dialog, not when saving updates file_path.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isExportOpen]);
 
   if (!isExportOpen || !document) {
     return null;
   }
 
-  const handleSave = async () => {
+  const saveToPath = async (targetPath: string) => {
     setSaveError(null);
     setStats(null);
 
     try {
-      const defaultName = document.file_name.replace(/\.webp$/i, "") + "_edited.webp";
-      const targetPath = await save({
-        defaultPath: defaultName,
-        filters: [{ name: "WebP Image", extensions: ["webp"] }],
-      });
-      if (!targetPath) return;
-
       setIsSaving(true);
       setProgress({
         current_frame: 0,
@@ -73,11 +69,36 @@ export function ExportModal() {
         (p) => setProgress(p)
       );
 
+      markSaved(result.path);
       setStats(result);
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : String(err));
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleSaveDirect = async () => {
+    if (!document.file_path) {
+      await handleSaveAs();
+      return;
+    }
+    await saveToPath(document.file_path);
+  };
+
+  const handleSaveAs = async () => {
+    setSaveError(null);
+    try {
+      const defaultName =
+        document.file_name.replace(/\.webp$/i, "") + "_edited.webp";
+      const targetPath = await save({
+        defaultPath: defaultName,
+        filters: [{ name: "WebP Image", extensions: ["webp"] }],
+      });
+      if (!targetPath) return;
+      await saveToPath(targetPath);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -282,10 +303,22 @@ export function ExportModal() {
           >
             Close
           </button>
+          {document.file_path && (
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={() => void handleSaveDirect()}
+              title={`Overwrite ${document.file_path}`}
+              className="inline-flex items-center gap-1.5 rounded-md border border-emerald-700/70 bg-emerald-950/60 px-3 py-1.5 text-xs font-medium text-emerald-200 transition hover:bg-emerald-900/60 disabled:opacity-50"
+            >
+              <Save className="h-3.5 w-3.5" />
+              {isSaving ? "Saving..." : "Save"}
+            </button>
+          )}
           <button
             type="button"
             disabled={isSaving}
-            onClick={() => void handleSave()}
+            onClick={() => void handleSaveAs()}
             className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-emerald-500 disabled:opacity-50"
           >
             <Save className="h-3.5 w-3.5" />

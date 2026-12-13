@@ -48,6 +48,7 @@ export function Toolbar() {
   const playbackSpeed = useEditorStore((s) => s.playbackSpeed);
   const loopPlayback = useEditorStore((s) => s.loopPlayback);
   const defaultFitMode = useEditorStore((s) => s.defaultFitMode);
+  const isDirty = useEditorStore((s) => s.isDirty);
 
   const openFile = useEditorStore((s) => s.openFile);
   const setViewMode = useEditorStore((s) => s.setViewMode);
@@ -139,6 +140,12 @@ export function Toolbar() {
         >
           <Save className="h-3.5 w-3.5" />
           Save WebP
+          {isDirty && (
+            <span
+              aria-label="Unsaved changes"
+              className="h-1.5 w-1.5 rounded-full bg-amber-300"
+            />
+          )}
         </button>
 
         <div className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-950 p-0.5">

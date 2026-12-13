@@ -18,6 +18,7 @@ export function App() {
   const selectedFrameIndex = useEditorStore((s) => s.selectedFrameIndex);
   const viewMode = useEditorStore((s) => s.viewMode);
   const hoveredPixel = useEditorStore((s) => s.hoveredPixel);
+  const isDirty = useEditorStore((s) => s.isDirty);
   const error = useEditorStore((s) => s.error);
   const clearError = useEditorStore((s) => s.clearError);
 
@@ -76,6 +77,24 @@ export function App() {
       } else if (e.key === "ArrowRight") {
         e.preventDefault();
         state.stepFrame(1);
+      } else if (!mod && e.key.toLowerCase() === "v") {
+        state.setActiveTool("pan");
+      } else if (!mod && e.key.toLowerCase() === "w") {
+        state.setActiveTool("magic-erase");
+      } else if (!mod && e.key.toLowerCase() === "e") {
+        state.setActiveTool("brush-erase");
+      } else if (!mod && e.key === "[") {
+        if (state.activeTool === "brush-erase") {
+          state.setEraserSize(Math.max(1, state.eraserSize - 4));
+        } else if (state.activeTool === "magic-erase") {
+          state.setMagicTolerance(Math.max(0, state.magicTolerance - 5));
+        }
+      } else if (!mod && e.key === "]") {
+        if (state.activeTool === "brush-erase") {
+          state.setEraserSize(Math.min(200, state.eraserSize + 4));
+        } else if (state.activeTool === "magic-erase") {
+          state.setMagicTolerance(Math.min(255, state.magicTolerance + 5));
+        }
       }
     };
 
@@ -113,7 +132,9 @@ export function App() {
       <footer className="flex h-7 shrink-0 items-center justify-between border-t border-zinc-800 bg-zinc-900/90 px-3 text-[11px] text-zinc-400">
         <div className="flex items-center gap-3 truncate">
           <span className="font-medium text-zinc-200">
-            {document ? document.file_name : "No file loaded"}
+            {document
+              ? `${document.file_name}${isDirty ? " *" : ""}`
+              : "No file loaded"}
           </span>
           {document && (
             <>

@@ -86,6 +86,14 @@ export class FramePrefetcher {
     }
   }
 
+  public setCached(
+    frameId: number,
+    rawPatch: boolean,
+    bytes: Uint8Array
+  ): void {
+    this.put(this.key(frameId, rawPatch), bytes);
+  }
+
   public invalidateFrame(frameId: number): void {
     this.cache.delete(this.key(frameId, false));
     this.cache.delete(this.key(frameId, true));

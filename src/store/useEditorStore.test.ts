@@ -9,6 +9,7 @@ vi.mock("../bridge/ipc", () => ({
   exportFrame: vi.fn(),
   replaceFrame: vi.fn(),
   insertFrames: vi.fn(),
+  updateFramePixels: vi.fn(),
   updateTimeline: vi.fn(),
   undo: vi.fn(),
   redo: vi.fn(),
@@ -180,5 +181,43 @@ describe("useEditorStore", () => {
     await useEditorStore.getState().redoAction();
     expect(useEditorStore.getState().document?.can_undo).toBe(true);
     expect(useEditorStore.getState().document?.can_redo).toBe(false);
+  });
+
+  it("manages background eraser tools, commits frame pixels, and tracks dirty/saved state", async () => {
+    vi.mocked(ipc.openWebp).mockResolvedValueOnce(sampleDoc);
+    await useEditorStore.getState().openFile("C:/test/anim.webp");
+    expect(useEditorStore.getState().isDirty).toBe(false);
+
+    useEditorStore.getState().setRawPatchMode(true);
+    useEditorStore.getState().setActiveTool("magic-erase");
+    expect(useEditorStore.getState().activeTool).toBe("magic-erase");
+    expect(useEditorStore.getState().rawPatchMode).toBe(false);
+
+    useEditorStore.getState().setMagicTolerance(500);
+    expect(useEditorStore.getState().magicTolerance).toBe(255);
+    useEditorStore.getState().setEraserShape("square");
+    useEditorStore.getState().setEraserSize(48);
+    expect(useEditorStore.getState().eraserShape).toBe("square");
+    expect(useEditorStore.getState().eraserSize).toBe(48);
+
+    vi.mocked(ipc.updateFramePixels).mockResolvedValueOnce({
+      frames: sampleDoc.frames,
+      is_materialized: true,
+      can_undo: true,
+      can_redo: false,
+    });
+    const rgba = new Uint8Array(128 * 128 * 4);
+    await useEditorStore.getState().commitFramePixelsAction(1, rgba);
+    expect(ipc.updateFramePixels).toHaveBeenCalledWith(1, rgba);
+    expect(useEditorStore.getState().isDirty).toBe(true);
+
+    useEditorStore.getState().markSaved("C:/test/anim_saved.webp");
+    expect(useEditorStore.getState().isDirty).toBe(false);
+    expect(useEditorStore.getState().document?.file_path).toBe(
+      "C:/test/anim_saved.webp"
+    );
+    expect(useEditorStore.getState().document?.file_name).toBe(
+      "anim_saved.webp"
+    );
   });
 });

@@ -11,6 +11,7 @@ vi.mock("./bridge/ipc", () => ({
   exportFrame: vi.fn(),
   replaceFrame: vi.fn(),
   insertFrames: vi.fn(),
+  updateFramePixels: vi.fn(),
   updateTimeline: vi.fn(),
   undo: vi.fn(async () => ({
     frames: [],

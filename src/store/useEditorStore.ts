@@ -6,8 +6,10 @@ import {
   redo,
   replaceFrame,
   undo,
+  updateFramePixels,
   updateTimeline,
 } from "../bridge/ipc";
+import type { EraserShape, ViewportTool } from "../engine/eraseTools";
 import { framePrefetcher } from "../engine/prefetcher";
 import type { DocumentMeta, FitMode, TimelineSnapshot } from "../types/webp";
 
@@ -55,6 +57,14 @@ export interface EditorState {
   loopPlayback: boolean;
   isExportOpen: boolean;
 
+  // Viewport background eraser tools
+  activeTool: ViewportTool;
+  magicTolerance: number;
+  magicContiguous: boolean;
+  eraserShape: EraserShape;
+  eraserSize: number;
+  isDirty: boolean;
+
   openFile: (path: string) => Promise<void>;
   selectFrame: (index: number) => void;
   stepFrame: (delta: number) => void;
@@ -71,8 +81,15 @@ export interface EditorState {
   setHoveredPixel: (pixel: HoveredPixel | null) => void;
   clearError: () => void;
   setExportOpen: (open: boolean) => void;
+  setActiveTool: (tool: ViewportTool) => void;
+  setMagicTolerance: (tolerance: number) => void;
+  setMagicContiguous: (contiguous: boolean) => void;
+  setEraserShape: (shape: EraserShape) => void;
+  setEraserSize: (size: number) => void;
+  markSaved: (savedPath: string) => void;
 
   // Editing actions (Step 5)
+  commitFramePixelsAction: (frameId: number, rgba: Uint8Array) => Promise<void>;
   exportFrameAction: (frameId: number, path: string) => Promise<void>;
   replaceFrameAction: (
     frameId: number,
@@ -125,6 +142,7 @@ function applySnapshotToState(
     thumbRevision: opts.refreshThumbs
       ? state.thumbRevision + 1
       : state.thumbRevision,
+    isDirty: true,
   };
 }
 
@@ -149,6 +167,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   loopPlayback: true,
   isExportOpen: false,
 
+  activeTool: "pan",
+  magicTolerance: 32,
+  magicContiguous: true,
+  eraserShape: "circle",
+  eraserSize: 24,
+  isDirty: false,
+
   openFile: async (path: string) => {
     set({ isLoading: true, error: null, isPlaying: false });
     try {
@@ -166,6 +191,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         fitNonce: state.fitNonce + 1,
         editRevision: state.editRevision + 1,
         thumbRevision: state.thumbRevision + 1,
+        isDirty: false,
       }));
     } catch (err) {
       set({
@@ -251,6 +277,57 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   clearError: () => set({ error: null }),
 
   setExportOpen: (isExportOpen: boolean) => set({ isExportOpen }),
+
+  setActiveTool: (activeTool: ViewportTool) =>
+    set((state) => {
+      if (activeTool === "pan") {
+        return { activeTool };
+      }
+      return {
+        activeTool,
+        isPlaying: false,
+        rawPatchMode: false,
+        ...(state.rawPatchMode
+          ? { panX: 0, panY: 0, fitNonce: state.fitNonce + 1 }
+          : {}),
+      };
+    }),
+
+  setMagicTolerance: (magicTolerance: number) =>
+    set({ magicTolerance: Math.max(0, Math.min(255, Math.round(magicTolerance))) }),
+
+  setMagicContiguous: (magicContiguous: boolean) => set({ magicContiguous }),
+
+  setEraserShape: (eraserShape: EraserShape) => set({ eraserShape }),
+
+  setEraserSize: (eraserSize: number) =>
+    set({ eraserSize: Math.max(1, Math.min(200, Math.round(eraserSize))) }),
+
+  markSaved: (savedPath: string) =>
+    set((state) => {
+      if (!state.document) return { isDirty: false };
+      const fileName = savedPath.split(/[/\\]/).pop() || state.document.file_name;
+      return {
+        isDirty: false,
+        document: {
+          ...state.document,
+          file_path: savedPath,
+          file_name: fileName,
+        },
+      };
+    }),
+
+  commitFramePixelsAction: async (frameId: number, rgba: Uint8Array) => {
+    try {
+      const copy = new Uint8Array(rgba.byteLength);
+      copy.set(rgba);
+      const snap = await updateFramePixels(frameId, copy);
+      framePrefetcher.setCached(frameId, false, copy);
+      set((state) => applySnapshotToState(state, snap, { refreshThumbs: true }));
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : String(err) });
+    }
+  },
 
   exportFrameAction: async (frameId: number, path: string) => {
     try {

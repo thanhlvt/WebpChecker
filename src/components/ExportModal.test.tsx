@@ -18,6 +18,7 @@ vi.mock("../bridge/ipc", () => ({
   exportFrame: vi.fn(),
   replaceFrame: vi.fn(),
   insertFrames: vi.fn(),
+  updateFramePixels: vi.fn(),
   updateTimeline: vi.fn(),
   undo: vi.fn(),
   redo: vi.fn(),
@@ -125,5 +126,39 @@ describe("ExportModal", () => {
 
     expect(await screen.findByText(/Saved 1 frames in 15 ms/)).toBeInTheDocument();
     expect(screen.getByText("Output: 2.0 KB")).toBeInTheDocument();
+  });
+
+  it("saves directly to the open WebP file path when clicking Save", async () => {
+    useEditorStore.setState({
+      document: sampleDoc,
+      isExportOpen: true,
+      isDirty: true,
+    });
+
+    vi.mocked(ipc.saveWebp).mockImplementationOnce(
+      async (path, _opts, onProgress) => {
+        onProgress({ current_frame: 1, total_frames: 1, phase: "writing" });
+        return {
+          path,
+          output_bytes: 1536,
+          original_bytes: 4096,
+          frame_count: 1,
+          elapsed_ms: 10,
+        };
+      }
+    );
+
+    render(<ExportModal />);
+    fireEvent.click(screen.getByRole("button", { name: /^Save$/i }));
+
+    await waitFor(() => {
+      expect(ipc.saveWebp).toHaveBeenCalledWith(
+        "C:/demo.webp",
+        expect.objectContaining({ lossless: true, exact: true }),
+        expect.any(Function)
+      );
+    });
+    expect(save).not.toHaveBeenCalled();
+    expect(useEditorStore.getState().isDirty).toBe(false);
   });
 });

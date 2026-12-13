@@ -68,6 +68,15 @@ export async function insertFrames(
   });
 }
 
+export async function updateFramePixels(
+  frameId: number,
+  rgba: Uint8Array
+): Promise<TimelineSnapshot> {
+  return invoke<TimelineSnapshot>("update_frame_pixels", rgba, {
+    headers: { "x-frame-id": String(frameId) },
+  });
+}
+
 export async function updateTimeline(
   action: TimelineAction
 ): Promise<TimelineSnapshot> {

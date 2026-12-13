@@ -310,3 +310,90 @@ fn e2e_full_six_step_animated_webp_lifecycle() {
     assert_eq!(&saved_f3[0..4], &[200, 100, 50, 128]);
     assert_eq!(&saved_f3[8..12], &[50, 150, 250, 220]);
 }
+
+#[test]
+fn e2e_background_erase_and_overwrite_save_preserves_transparency() {
+    let tmp = TempDirGuard::new("webp_checker_bg_erase");
+    let width = 8u32;
+    let height = 8u32;
+
+    // Create a 1-frame WebP with opaque background [250, 250, 250, 255] and subject in center [20, 80, 220, 255]
+    let mut f0 = solid_rgba(width, height, [250, 250, 250, 255]);
+    for y in 2..6 {
+        for x in 2..6 {
+            let off = (y * width as usize + x) * 4;
+            f0[off..off + 4].copy_from_slice(&[20, 80, 220, 255]);
+        }
+    }
+
+    let initial_frames = vec![FrameData {
+        id: 1,
+        rgba: Arc::new(f0),
+        duration_ms: 100,
+    }];
+    let opts = EncodeOptions {
+        lossless: true,
+        quality: 90.0,
+        method: 4,
+        allow_mixed: false,
+        loop_count: 0,
+        exact: true,
+    };
+
+    let file_path = tmp.path("subject.webp");
+    let raw = encode_animated_webp(&initial_frames, width, height, &opts, |_| {})
+        .expect("encode initial single-frame webp");
+    std::fs::write(&file_path, &raw).expect("write initial webp");
+
+    let loaded = load_file_bytes(&file_path).expect("load webp");
+    let mut doc = DocumentState::from_bytes(
+        Some(file_path.to_string_lossy().into_owned()),
+        loaded,
+    )
+    .expect("open doc");
+    let frame_id = doc.document_meta().frames[0].id;
+
+    // Simulate background erase: clear border pixels to (0, 0, 0, 0)
+    let mut edited = doc.get_frame_bytes(frame_id, false).expect("decode f0");
+    for y in 0..height as usize {
+        for x in 0..width as usize {
+            if x < 2 || x >= 6 || y < 2 || y >= 6 {
+                let off = (y * width as usize + x) * 4;
+                edited[off..off + 4].copy_from_slice(&[0, 0, 0, 0]);
+            }
+        }
+    }
+
+    let snap = doc.update_frame_rgba(frame_id, edited).expect("update frame rgba");
+    assert!(snap.is_materialized);
+    assert!(snap.can_undo);
+
+    // Overwrite the same file path on disk (verify no Windows mmap lock)
+    let out_bytes = encode_animated_webp(
+        &doc.frames,
+        doc.canvas_width,
+        doc.canvas_height,
+        &opts,
+        |_| {},
+    )
+    .expect("re-encode edited webp");
+    std::fs::write(&file_path, &out_bytes).expect("overwrite edited webp");
+
+    let reloaded_bytes = load_file_bytes(&file_path).expect("reload overwritten webp");
+    let mut reloaded = DocumentState::from_bytes(
+        Some(file_path.to_string_lossy().into_owned()),
+        reloaded_bytes,
+    )
+    .expect("reopen overwritten webp");
+
+    let reloaded_meta = reloaded.document_meta();
+    assert_eq!(reloaded_meta.frames.len(), 1);
+    let px = reloaded
+        .get_frame_bytes(reloaded_meta.frames[0].id, false)
+        .expect("decode overwritten frame");
+
+    // Border is transparent, subject remains opaque
+    assert_eq!(&px[0..4], &[0, 0, 0, 0]);
+    let center_off = (3 * width as usize + 3) * 4;
+    assert_eq!(&px[center_off..center_off + 4], &[20, 80, 220, 255]);
+}

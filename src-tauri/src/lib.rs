@@ -16,6 +16,7 @@ pub fn run() {
             commands::export_frame,
             commands::replace_frame,
             commands::insert_frames,
+            commands::update_frame_pixels,
             commands::update_timeline,
             commands::undo,
             commands::redo,

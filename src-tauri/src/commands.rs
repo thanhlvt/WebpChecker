@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::time::Instant;
 
-use tauri::ipc::{Channel, Response};
+use tauri::ipc::{Channel, InvokeBody, Request, Response};
 use tauri::State;
 
 use crate::state::{AppState, DocumentMeta, DocumentState, TimelineAction, TimelineSnapshot};
@@ -115,6 +115,36 @@ pub fn insert_frames(
 }
 
 #[tauri::command]
+pub fn update_frame_pixels(
+    request: Request<'_>,
+    state: State<'_, AppState>,
+) -> Result<TimelineSnapshot, String> {
+    let frame_id_str = request
+        .headers()
+        .get("x-frame-id")
+        .ok_or_else(|| "Missing x-frame-id header".to_string())?
+        .to_str()
+        .map_err(|_| "Invalid x-frame-id header encoding".to_string())?;
+    let frame_id = frame_id_str
+        .parse::<u64>()
+        .map_err(|_| format!("Invalid x-frame-id value: '{frame_id_str}'"))?;
+
+    let InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Expected raw binary RGBA body".to_string());
+    };
+
+    let mut guard = state
+        .document
+        .lock()
+        .map_err(|_| "Document state lock poisoned".to_string())?;
+    let doc = guard
+        .as_mut()
+        .ok_or_else(|| "No WebP document is currently open".to_string())?;
+
+    doc.update_frame_rgba(frame_id, bytes.clone())
+}
+
+#[tauri::command]
 pub fn update_timeline(
     action: TimelineAction,
     state: State<'_, AppState>,
@@ -181,7 +211,7 @@ pub async fn save_webp(
         )
     };
 
-    tokio::task::spawn_blocking(move || {
+    let stats = tokio::task::spawn_blocking(move || {
         let started = Instant::now();
         let frame_count = frames.len();
         let bytes = encode_animated_webp(&frames, width, height, &options, |progress| {
@@ -197,7 +227,7 @@ pub async fn save_webp(
         std::fs::write(&path, &bytes)
             .map_err(|e| format!("Failed to write WebP '{}': {e}", path))?;
 
-        Ok(SaveStats {
+        Ok::<SaveStats, String>(SaveStats {
             path,
             output_bytes: bytes.len() as u64,
             original_bytes,
@@ -206,5 +236,14 @@ pub async fn save_webp(
         })
     })
     .await
-    .map_err(|e| format!("Encode task panicked: {e}"))?
+    .map_err(|e| format!("Encode task panicked: {e}"))??;
+
+    if let Ok(mut guard) = state.document.lock() {
+        if let Some(doc) = guard.as_mut() {
+            doc.file_path = Some(stats.path.clone());
+            doc.riff_metadata.file_size = stats.output_bytes;
+        }
+    }
+
+    Ok(stats)
 }
