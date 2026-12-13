@@ -1,0 +1,26 @@
+[package]
+name = "webp-inspector"
+version = "0.1.0"
+description = "WebP Animated Inspector & Editor"
+authors = ["WebPChecker"]
+edition = "2021"
+
+[lib]
+name = "webp_inspector_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+libwebp-sys2 = { version = "0.2", features = ["demux", "mux", "static"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "webp"] }
+fast_image_resize = "5"
+memmap2 = "0.9"
+lru = "0.12"
+lz4_flex = "0.11"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros"] }

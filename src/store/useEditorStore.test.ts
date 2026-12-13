@@ -1,0 +1,184 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useEditorStore } from "./useEditorStore";
+import * as ipc from "../bridge/ipc";
+import type { DocumentMeta } from "../types/webp";
+
+vi.mock("../bridge/ipc", () => ({
+  openWebp: vi.fn(),
+  getFrame: vi.fn(),
+  exportFrame: vi.fn(),
+  replaceFrame: vi.fn(),
+  insertFrames: vi.fn(),
+  updateTimeline: vi.fn(),
+  undo: vi.fn(),
+  redo: vi.fn(),
+}));
+
+const sampleDoc: DocumentMeta = {
+  file_path: "C:/test/anim.webp",
+  file_name: "anim.webp",
+  canvas_width: 128,
+  canvas_height: 128,
+  loop_count: 0,
+  is_materialized: false,
+  can_undo: false,
+  can_redo: false,
+  riff_metadata: {
+    file_size: 4096,
+    riff_size: 4088,
+    canvas_width: 128,
+    canvas_height: 128,
+    is_animated: true,
+    has_vp8x: true,
+    vp8x_flags: {
+      icc: false,
+      alpha: true,
+      exif: false,
+      xmp: false,
+      animation: true,
+    },
+    bg_color: 0,
+    loop_count: 0,
+    has_iccp: false,
+    has_exif: false,
+    has_xmp: false,
+    chunks: [],
+    anmf_frames: [],
+  },
+  frames: [
+    {
+      id: 1,
+      index: 0,
+      duration_ms: 100,
+      width: 128,
+      height: 128,
+      patch_x: 0,
+      patch_y: 0,
+      patch_width: 128,
+      patch_height: 128,
+      blend: "AlphaBlend",
+      dispose: "None",
+      compression: "Lossless",
+      has_alpha_chunk: false,
+      payload_bytes: 1024,
+    },
+    {
+      id: 2,
+      index: 1,
+      duration_ms: 150,
+      width: 128,
+      height: 128,
+      patch_x: 16,
+      patch_y: 16,
+      patch_width: 64,
+      patch_height: 64,
+      blend: "NoBlend",
+      dispose: "Background",
+      compression: "LossyWithAlpha",
+      has_alpha_chunk: true,
+      payload_bytes: 512,
+    },
+  ],
+};
+
+describe("useEditorStore", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useEditorStore.setState({
+      document: null,
+      selectedFrameIndex: 0,
+      viewMode: 0,
+      rawPatchMode: false,
+      zoom: 1,
+      panX: 0,
+      panY: 0,
+      fitNonce: 0,
+      hoveredPixel: null,
+      isLoading: false,
+      error: null,
+    });
+  });
+
+  it("opens a document and clamps frame selection", async () => {
+    vi.mocked(ipc.openWebp).mockResolvedValueOnce(sampleDoc);
+
+    await useEditorStore.getState().openFile("C:/test/anim.webp");
+    expect(useEditorStore.getState().document?.file_name).toBe("anim.webp");
+    expect(useEditorStore.getState().selectedFrameIndex).toBe(0);
+
+    useEditorStore.getState().selectFrame(99);
+    expect(useEditorStore.getState().selectedFrameIndex).toBe(1);
+
+    useEditorStore.getState().selectFrame(-3);
+    expect(useEditorStore.getState().selectedFrameIndex).toBe(0);
+  });
+
+  it("switches view modes, raw patch mode, and zoom/pan clamping", () => {
+    useEditorStore.getState().setViewMode(3);
+    expect(useEditorStore.getState().viewMode).toBe(3);
+
+    useEditorStore.getState().setRawPatchMode(true);
+    expect(useEditorStore.getState().rawPatchMode).toBe(true);
+
+    useEditorStore.getState().setTransform(200, 12, -8);
+    expect(useEditorStore.getState().zoom).toBe(64);
+    expect(useEditorStore.getState().panX).toBe(12);
+    expect(useEditorStore.getState().panY).toBe(-8);
+
+    useEditorStore.getState().resetActualSize();
+    expect(useEditorStore.getState().zoom).toBe(1);
+    expect(useEditorStore.getState().panX).toBe(0);
+  });
+
+  it("records errors when openWebp rejects", async () => {
+    vi.mocked(ipc.openWebp).mockRejectedValueOnce(new Error("Invalid RIFF"));
+    await useEditorStore.getState().openFile("bad.webp");
+    expect(useEditorStore.getState().error).toBe("Invalid RIFF");
+    expect(useEditorStore.getState().isLoading).toBe(false);
+  });
+
+  it("applies timeline edits, undo/redo, and updates revisions", async () => {
+    vi.mocked(ipc.openWebp).mockResolvedValueOnce(sampleDoc);
+    await useEditorStore.getState().openFile("C:/test/anim.webp");
+    const rev0 = useEditorStore.getState().editRevision;
+
+    vi.mocked(ipc.updateTimeline).mockResolvedValueOnce({
+      frames: [
+        { ...sampleDoc.frames[1], index: 0 },
+        { ...sampleDoc.frames[0], index: 1 },
+      ],
+      is_materialized: true,
+      can_undo: true,
+      can_redo: false,
+    });
+
+    await useEditorStore.getState().reorderFramesAction(0, 1);
+    expect(useEditorStore.getState().document?.is_materialized).toBe(true);
+    expect(useEditorStore.getState().document?.can_undo).toBe(true);
+    expect(useEditorStore.getState().selectedFrameIndex).toBe(1);
+    expect(useEditorStore.getState().editRevision).toBe(rev0 + 1);
+
+    vi.mocked(ipc.undo).mockResolvedValueOnce({
+      frames: sampleDoc.frames,
+      is_materialized: true,
+      can_undo: false,
+      can_redo: true,
+    });
+    await useEditorStore.getState().undoAction();
+    expect(useEditorStore.getState().document?.can_undo).toBe(false);
+    expect(useEditorStore.getState().document?.can_redo).toBe(true);
+
+    vi.mocked(ipc.redo).mockResolvedValueOnce({
+      frames: [
+        { ...sampleDoc.frames[1], index: 0 },
+        { ...sampleDoc.frames[0], index: 1 },
+      ],
+      is_materialized: true,
+      can_undo: true,
+      can_redo: false,
+    });
+    await useEditorStore.getState().redoAction();
+    expect(useEditorStore.getState().document?.can_undo).toBe(true);
+    expect(useEditorStore.getState().document?.can_redo).toBe(false);
+  });
+});
