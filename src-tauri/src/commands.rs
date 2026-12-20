@@ -4,13 +4,14 @@ use std::time::Instant;
 use tauri::ipc::{Channel, InvokeBody, Request, Response};
 use tauri::State;
 
-use crate::state::{AppState, DocumentMeta, DocumentState, TimelineAction, TimelineSnapshot};
+use crate::state::{
+    AppState, DocumentMeta, DocumentState, SourceFormat, TimelineAction, TimelineSnapshot,
+};
 use crate::webp::decoder::load_file_bytes;
 use crate::webp::encoder::{encode_animated_webp, EncodeOptions, EncodeProgress, SaveStats};
-use crate::webp::image_io::FitMode;
+use crate::webp::image_io::{encode_rgba_to_png, FitMode};
 
-#[tauri::command]
-pub fn open_webp(path: String, state: State<'_, AppState>) -> Result<DocumentMeta, String> {
+fn open_document_internal(path: String, state: &State<'_, AppState>) -> Result<DocumentMeta, String> {
     let raw_bytes = load_file_bytes(Path::new(&path))?;
     let doc = DocumentState::from_bytes(Some(path), raw_bytes)?;
     let meta = doc.document_meta();
@@ -22,6 +23,16 @@ pub fn open_webp(path: String, state: State<'_, AppState>) -> Result<DocumentMet
     *guard = Some(doc);
 
     Ok(meta)
+}
+
+#[tauri::command]
+pub fn open_webp(path: String, state: State<'_, AppState>) -> Result<DocumentMeta, String> {
+    open_document_internal(path, &state)
+}
+
+#[tauri::command]
+pub fn open_image(path: String, state: State<'_, AppState>) -> Result<DocumentMeta, String> {
+    open_document_internal(path, &state)
 }
 
 #[tauri::command]
@@ -193,21 +204,24 @@ pub async fn save_webp(
     on_progress: Channel<EncodeProgress>,
     state: State<'_, AppState>,
 ) -> Result<SaveStats, String> {
-    let (frames, width, height, original_bytes) = {
+    let (frames, width, height, original_bytes, is_webp_source) = {
         let mut guard = state
             .document
             .lock()
             .map_err(|_| "Document state lock poisoned".to_string())?;
         let doc = guard
             .as_mut()
-            .ok_or_else(|| "No WebP document is currently open".to_string())?;
+            .ok_or_else(|| "No document is currently open".to_string())?;
         doc.materialize_if_needed()?;
-        doc.loop_count = options.loop_count;
+        if doc.source_format == SourceFormat::WebP {
+            doc.loop_count = options.loop_count;
+        }
         (
             doc.frames.clone(),
             doc.canvas_width,
             doc.canvas_height,
             Some(doc.riff_metadata.file_size),
+            doc.source_format == SourceFormat::WebP,
         )
     };
 
@@ -238,10 +252,69 @@ pub async fn save_webp(
     .await
     .map_err(|e| format!("Encode task panicked: {e}"))??;
 
-    if let Ok(mut guard) = state.document.lock() {
-        if let Some(doc) = guard.as_mut() {
-            doc.file_path = Some(stats.path.clone());
-            doc.riff_metadata.file_size = stats.output_bytes;
+    if is_webp_source {
+        if let Ok(mut guard) = state.document.lock() {
+            if let Some(doc) = guard.as_mut() {
+                doc.file_path = Some(stats.path.clone());
+                doc.riff_metadata.file_size = stats.output_bytes;
+            }
+        }
+    }
+
+    Ok(stats)
+}
+
+#[tauri::command]
+pub async fn save_png(
+    path: String,
+    state: State<'_, AppState>,
+) -> Result<SaveStats, String> {
+    let (rgba, width, height, original_bytes, is_png_source) = {
+        let mut guard = state
+            .document
+            .lock()
+            .map_err(|_| "Document state lock poisoned".to_string())?;
+        let doc = guard
+            .as_mut()
+            .ok_or_else(|| "No document is currently open".to_string())?;
+        let first_id = doc
+            .current_frame_metas()
+            .first()
+            .map(|f| f.id)
+            .ok_or_else(|| "Document has no frames".to_string())?;
+        let rgba = doc.get_frame_bytes(first_id, false)?;
+        (
+            rgba,
+            doc.canvas_width,
+            doc.canvas_height,
+            Some(doc.riff_metadata.file_size),
+            doc.source_format == SourceFormat::Png,
+        )
+    };
+
+    let stats = tokio::task::spawn_blocking(move || {
+        let started = Instant::now();
+        let png_bytes = encode_rgba_to_png(&rgba, width, height, false)?;
+        std::fs::write(&path, &png_bytes)
+            .map_err(|e| format!("Failed to write PNG '{}': {e}", path))?;
+
+        Ok::<SaveStats, String>(SaveStats {
+            path,
+            output_bytes: png_bytes.len() as u64,
+            original_bytes,
+            frame_count: 1,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+        })
+    })
+    .await
+    .map_err(|e| format!("PNG save task panicked: {e}"))??;
+
+    if is_png_source {
+        if let Ok(mut guard) = state.document.lock() {
+            if let Some(doc) = guard.as_mut() {
+                doc.file_path = Some(stats.path.clone());
+                doc.riff_metadata.file_size = stats.output_bytes;
+            }
         }
     }
 

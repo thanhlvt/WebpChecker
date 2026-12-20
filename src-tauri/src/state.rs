@@ -12,10 +12,18 @@ use crate::webp::image_io::{
     export_rgba_to_png_file, generate_thumbnail_png, import_image_to_canvas_rgba, FitMode,
 };
 use crate::webp::riff_parser::{
-    parse_riff, BlendMode, CompressionKind, DisposeMode, RiffMetadata,
+    parse_riff, BlendMode, CompressionKind, DisposeMode, RiffMetadata, Vp8xFlags,
 };
 
 const MAX_UNDO_HISTORY: usize = 50;
+const PNG_SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum SourceFormat {
+    #[default]
+    WebP,
+    Png,
+}
 
 #[derive(Clone)]
 pub struct FrameData {
@@ -46,6 +54,7 @@ pub struct FrameMeta {
 pub struct DocumentMeta {
     pub file_path: Option<String>,
     pub file_name: String,
+    pub source_format: SourceFormat,
     pub canvas_width: u32,
     pub canvas_height: u32,
     pub loop_count: u16,
@@ -75,7 +84,9 @@ pub enum TimelineAction {
 
 pub struct DocumentState {
     pub file_path: Option<String>,
+    pub source_format: SourceFormat,
     pub raw_bytes: Option<Arc<Vec<u8>>>,
+    pub initial_rgba: Option<Arc<Vec<u8>>>,
     pub canvas_width: u32,
     pub canvas_height: u32,
     pub loop_count: u16,
@@ -92,6 +103,10 @@ pub struct DocumentState {
 
 impl DocumentState {
     pub fn from_bytes(file_path: Option<String>, raw_bytes: Arc<Vec<u8>>) -> Result<Self, String> {
+        if raw_bytes.starts_with(PNG_SIGNATURE) {
+            return Self::from_png_bytes(file_path, raw_bytes);
+        }
+
         let riff_metadata = parse_riff(&raw_bytes)?;
         if riff_metadata.canvas_width == 0 || riff_metadata.canvas_height == 0 {
             return Err("Invalid WebP canvas dimensions (0x0)".to_string());
@@ -167,7 +182,9 @@ impl DocumentState {
 
         Ok(Self {
             file_path,
+            source_format: SourceFormat::WebP,
             raw_bytes: Some(raw_bytes),
+            initial_rgba: None,
             canvas_width,
             canvas_height,
             loop_count,
@@ -183,18 +200,93 @@ impl DocumentState {
         })
     }
 
+    fn from_png_bytes(file_path: Option<String>, raw_bytes: Arc<Vec<u8>>) -> Result<Self, String> {
+        let dyn_img = image::load_from_memory_with_format(&raw_bytes, image::ImageFormat::Png)
+            .map_err(|e| format!("Failed to decode PNG: {e}"))?;
+        let color_has_alpha = dyn_img.color().has_alpha();
+        let rgba_img = dyn_img.to_rgba8();
+        let (canvas_width, canvas_height) = rgba_img.dimensions();
+        if canvas_width == 0 || canvas_height == 0 {
+            return Err("Invalid PNG dimensions (0x0)".to_string());
+        }
+        let rgba_vec = rgba_img.into_raw();
+        let has_alpha = color_has_alpha || rgba_vec.chunks_exact(4).any(|px| px[3] < 255);
+        let rgba_arc = Arc::new(rgba_vec);
+
+        let riff_metadata = RiffMetadata {
+            file_size: raw_bytes.len() as u64,
+            riff_size: 0,
+            canvas_width,
+            canvas_height,
+            is_animated: false,
+            has_vp8x: false,
+            vp8x_flags: Vp8xFlags {
+                alpha: has_alpha,
+                ..Default::default()
+            },
+            bg_color: None,
+            loop_count: 0,
+            has_iccp: false,
+            has_exif: false,
+            has_xmp: false,
+            chunks: Vec::new(),
+            anmf_frames: Vec::new(),
+        };
+
+        let inspect_frames = vec![FrameMeta {
+            id: 1,
+            index: 0,
+            duration_ms: 0,
+            width: canvas_width,
+            height: canvas_height,
+            patch_x: 0,
+            patch_y: 0,
+            patch_width: canvas_width,
+            patch_height: canvas_height,
+            blend: None,
+            dispose: None,
+            compression: CompressionKind::Lossless,
+            has_alpha_chunk: false,
+            payload_bytes: raw_bytes.len() as u32,
+        }];
+
+        Ok(Self {
+            file_path,
+            source_format: SourceFormat::Png,
+            raw_bytes: Some(raw_bytes),
+            initial_rgba: Some(rgba_arc),
+            canvas_width,
+            canvas_height,
+            loop_count: 0,
+            riff_metadata,
+            inspect_frames,
+            frames: Vec::new(),
+            is_materialized: false,
+            next_frame_id: 2,
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            cache: FrameCache::new(DEFAULT_CACHE_CAPACITY, DEFAULT_CACHE_SOFT_LIMIT_BYTES),
+            thumbnail_cache: HashMap::new(),
+        })
+    }
+
     pub fn document_meta(&self) -> DocumentMeta {
+        let default_name = match self.source_format {
+            SourceFormat::WebP => "Untitled.webp",
+            SourceFormat::Png => "Untitled.png",
+        };
         let file_name = self
             .file_path
             .as_deref()
             .and_then(|p| Path::new(p).file_name())
             .and_then(|n| n.to_str())
-            .unwrap_or("Untitled.webp")
+            .unwrap_or(default_name)
             .to_string();
 
         DocumentMeta {
             file_path: self.file_path.clone(),
             file_name,
+            source_format: self.source_format,
             canvas_width: self.canvas_width,
             canvas_height: self.canvas_height,
             loop_count: self.loop_count,
@@ -249,6 +341,18 @@ impl DocumentState {
                 .find(|f| f.id == frame_id)
                 .ok_or_else(|| format!("Frame id {frame_id} not found"))?;
             return Ok((*frame.rgba).clone());
+        }
+
+        if self.source_format == SourceFormat::Png {
+            let matches = self.inspect_frames.iter().any(|f| f.id == frame_id);
+            if !matches {
+                return Err(format!("Frame id {frame_id} not found"));
+            }
+            let rgba = self
+                .initial_rgba
+                .as_ref()
+                .ok_or_else(|| "PNG RGBA buffer is unavailable".to_string())?;
+            return Ok((**rgba).clone());
         }
 
         if let Some(cached) = self.cache.get(frame_id, raw_patch) {
@@ -307,6 +411,24 @@ impl DocumentState {
 
     pub fn materialize_if_needed(&mut self) -> Result<(), String> {
         if self.is_materialized {
+            return Ok(());
+        }
+        if self.source_format == SourceFormat::Png {
+            let rgba = self
+                .initial_rgba
+                .clone()
+                .ok_or_else(|| "PNG RGBA buffer is unavailable for materialization".to_string())?;
+            let meta = self
+                .inspect_frames
+                .first()
+                .ok_or_else(|| "PNG frame metadata missing".to_string())?;
+            self.frames = vec![FrameData {
+                id: meta.id,
+                rgba,
+                duration_ms: meta.duration_ms,
+            }];
+            self.is_materialized = true;
+            self.cache.clear();
             return Ok(());
         }
         let raw_bytes = self
@@ -418,6 +540,9 @@ impl DocumentState {
         duration_ms: u32,
         fit_mode: FitMode,
     ) -> Result<TimelineSnapshot, String> {
+        if self.source_format == SourceFormat::Png {
+            return Err("Cannot insert multiple frames into a PNG image".to_string());
+        }
         if img_paths.is_empty() {
             return Ok(self.timeline_snapshot());
         }
@@ -453,6 +578,9 @@ impl DocumentState {
     }
 
     pub fn update_timeline(&mut self, action: TimelineAction) -> Result<TimelineSnapshot, String> {
+        if self.source_format == SourceFormat::Png {
+            return Err("Timeline animation edits are not supported for PNG images".to_string());
+        }
         self.materialize_if_needed()?;
 
         match action {
@@ -752,5 +880,52 @@ mod tests {
         assert!(redo_snap.can_undo);
         let re_erased = doc.get_frame_bytes(id0, false).unwrap();
         assert_eq!(&re_erased[0..8], &[0, 0, 0, 0, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn document_state_handles_png_erase_undo_and_blocks_animation_edits() {
+        use crate::webp::image_io::encode_rgba_to_png;
+
+        let mut rgba = vec![240u8; 4 * 4 * 4];
+        rgba[0..4].copy_from_slice(&[200, 100, 50, 128]);
+        let png_bytes = encode_rgba_to_png(&rgba, 4, 4, false).expect("encode png fixture");
+
+        let mut doc =
+            DocumentState::from_bytes(Some("sample.png".into()), Arc::new(png_bytes))
+                .expect("open png");
+        let meta = doc.document_meta();
+        assert_eq!(meta.source_format, SourceFormat::Png);
+        assert_eq!(meta.file_name, "sample.png");
+        assert_eq!(meta.canvas_width, 4);
+        assert_eq!(meta.canvas_height, 4);
+        assert!(!meta.is_materialized);
+        assert!(meta.riff_metadata.vp8x_flags.alpha);
+        assert_eq!(meta.frames.len(), 1);
+
+        let id0 = meta.frames[0].id;
+        let decoded = doc.get_frame_bytes(id0, false).expect("read png pixels");
+        assert_eq!(&decoded[0..4], &[200, 100, 50, 128]);
+
+        // Animation edits should be rejected for PNG
+        assert!(doc
+            .update_timeline(TimelineAction::Duplicate { frame_id: id0 })
+            .is_err());
+        assert!(doc
+            .insert_frames(0, &["extra.png".to_string()], 100, FitMode::PadCenter)
+            .is_err());
+
+        // Erase pixel & verify undo/redo
+        let mut edited = decoded;
+        edited[0..4].fill(0);
+        let snap = doc.update_frame_rgba(id0, edited).expect("erase png pixel");
+        assert!(snap.is_materialized);
+        assert!(snap.can_undo);
+        assert_eq!(&doc.get_frame_bytes(id0, false).unwrap()[0..4], &[0, 0, 0, 0]);
+
+        doc.undo().expect("undo png erase");
+        assert_eq!(
+            &doc.get_frame_bytes(id0, false).unwrap()[0..4],
+            &[200, 100, 50, 128]
+        );
     }
 }

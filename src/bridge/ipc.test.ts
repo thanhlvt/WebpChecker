@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import {
   openWebp,
+  openImage,
   getFrame,
   getThumbnail,
   exportFrame,
@@ -11,6 +12,7 @@ import {
   undo,
   redo,
   saveWebp,
+  savePng,
 } from "./ipc";
 import { invoke } from "@tauri-apps/api/core";
 
@@ -207,5 +209,61 @@ describe("IPC Bridge", () => {
       })
     );
     expect(res.output_bytes).toBe(1234);
+  });
+
+  it("openImage and savePng invoke open_image and save_png", async () => {
+    mockedInvoke.mockResolvedValueOnce({
+      file_path: "C:/pic.png",
+      file_name: "pic.png",
+      source_format: "Png",
+      canvas_width: 32,
+      canvas_height: 32,
+      loop_count: 0,
+      is_materialized: false,
+      can_undo: false,
+      can_redo: false,
+      riff_metadata: {
+        file_size: 1024,
+        riff_size: 0,
+        canvas_width: 32,
+        canvas_height: 32,
+        is_animated: false,
+        has_vp8x: false,
+        vp8x_flags: {
+          icc: false,
+          alpha: true,
+          exif: false,
+          xmp: false,
+          animation: false,
+        },
+        bg_color: null,
+        loop_count: 0,
+        has_iccp: false,
+        has_exif: false,
+        has_xmp: false,
+        chunks: [],
+        anmf_frames: [],
+      },
+      frames: [],
+    });
+
+    const doc = await openImage("C:/pic.png");
+    expect(mockedInvoke).toHaveBeenCalledWith("open_image", {
+      path: "C:/pic.png",
+    });
+    expect(doc.source_format).toBe("Png");
+
+    mockedInvoke.mockResolvedValueOnce({
+      path: "C:/pic_out.png",
+      output_bytes: 900,
+      original_bytes: 1024,
+      frame_count: 1,
+      elapsed_ms: 8,
+    });
+    const stats = await savePng("C:/pic_out.png");
+    expect(mockedInvoke).toHaveBeenCalledWith("save_png", {
+      path: "C:/pic_out.png",
+    });
+    expect(stats.output_bytes).toBe(900);
   });
 });

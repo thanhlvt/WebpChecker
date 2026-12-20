@@ -113,41 +113,66 @@ class BackendSimulator {
 
   async handleInvoke(cmd: string, args: Record<string, unknown> = {}) {
     switch (cmd) {
+      case "open_image":
       case "open_webp": {
         this.reset();
         const path = String(args.path ?? "C:/sample.webp");
+        const isPng = path.toLowerCase().endsWith(".png");
+        if (isPng) {
+          this.frames = [
+            {
+              id: 1,
+              index: 0,
+              duration_ms: 0,
+              width: 8,
+              height: 8,
+              patch_x: 0,
+              patch_y: 0,
+              patch_width: 8,
+              patch_height: 8,
+              blend: null,
+              dispose: null,
+              compression: "Lossless",
+              has_alpha_chunk: false,
+              payload_bytes: 256,
+            },
+          ];
+        }
         const doc: DocumentMeta = {
           file_path: path,
           file_name: path.split(/[/\\]/).pop() ?? "sample.webp",
+          source_format: isPng ? "Png" : "WebP",
           canvas_width: 8,
           canvas_height: 8,
-          loop_count: 2,
+          loop_count: isPng ? 0 : 2,
           is_materialized: false,
           can_undo: false,
           can_redo: false,
           riff_metadata: {
             file_size: 1024,
-            riff_size: 1016,
+            riff_size: isPng ? 0 : 1016,
             canvas_width: 8,
             canvas_height: 8,
-            is_animated: true,
-            has_vp8x: true,
+            is_animated: !isPng,
+            has_vp8x: !isPng,
             vp8x_flags: {
               icc: false,
               alpha: true,
               exif: false,
               xmp: false,
-              animation: true,
+              animation: !isPng,
             },
-            bg_color: 0x00000000,
-            loop_count: 2,
+            bg_color: isPng ? null : 0x00000000,
+            loop_count: isPng ? 0 : 2,
             has_iccp: false,
             has_exif: false,
             has_xmp: false,
-            chunks: [
-              { fourcc: "VP8X", offset: 12, size: 10 },
-              { fourcc: "ANIM", offset: 30, size: 6 },
-            ],
+            chunks: isPng
+              ? []
+              : [
+                  { fourcc: "VP8X", offset: 12, size: 10 },
+                  { fourcc: "ANIM", offset: 30, size: 6 },
+                ],
             anmf_frames: [],
           },
           frames: this.frames,
@@ -294,6 +319,18 @@ class BackendSimulator {
           original_bytes: 1024,
           frame_count: total,
           elapsed_ms: 28,
+        };
+        return stats;
+      }
+
+      case "save_png": {
+        const path = String(args.path);
+        const stats: SaveStats = {
+          path,
+          output_bytes: 512,
+          original_bytes: 1024,
+          frame_count: 1,
+          elapsed_ms: 12,
         };
         return stats;
       }
@@ -502,5 +539,44 @@ describe("E2E Full 6-Step Application Workflow", () => {
         loop_count: 3,
       }),
     });
+  });
+
+  it("opens PNG, disables playback, allows background erase tools, and saves PNG & Save As WebP", async () => {
+    render(<App />);
+
+    vi.mocked(open).mockResolvedValueOnce("C:/assets/sprite.png");
+    fireEvent.click(screen.getByRole("button", { name: /Open WebP/i }));
+
+    expect(await screen.findByText("sprite.png")).toBeInTheDocument();
+    expect(screen.getByText("PNG Image (Single Frame)")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Play" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Step forward" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Add Frames/i })).toBeDisabled();
+
+    // Background eraser tools are active on PNG
+    fireEvent.click(screen.getByRole("button", { name: "Magic Eraser" }));
+    expect(useEditorStore.getState().activeTool).toBe("magic-erase");
+    fireEvent.click(screen.getByRole("button", { name: "Brush Eraser" }));
+    expect(useEditorStore.getState().activeTool).toBe("brush-erase");
+
+    // Open Save dialog (Ctrl+S), save PNG directly, then Save As WebP
+    fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+    expect(
+      screen.getByRole("heading", { name: "Save PNG Image" })
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Save$/i }));
+    expect(
+      await screen.findByText(/Saved 1 frames in 12 ms/)
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "WebP" }));
+    vi.mocked(save).mockResolvedValueOnce("C:/assets/sprite.webp");
+    fireEvent.click(screen.getByRole("button", { name: /Save As WebP/i }));
+    expect(
+      await screen.findByText(/Saved 1 frames in 28 ms/)
+    ).toBeInTheDocument();
+    expect(sim.savedCalls).toHaveLength(1);
+    expect(sim.savedCalls[0].path).toBe("C:/assets/sprite.webp");
   });
 });

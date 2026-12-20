@@ -59,7 +59,7 @@ export function App() {
         if (state.document.can_redo) void state.redoAction();
         return;
       }
-      if (e.key === "Delete" && state.document.frames.length > 1) {
+      if (e.key === "Delete" && state.document.source_format !== "Png" && state.document.frames.length > 1) {
         const active = state.document.frames[state.selectedFrameIndex];
         if (active) {
           e.preventDefault();
@@ -70,13 +70,19 @@ export function App() {
 
       if (e.code === "Space") {
         e.preventDefault();
-        state.togglePlay();
+        if (state.document.source_format !== "Png") {
+          state.togglePlay();
+        }
       } else if (e.key === "ArrowLeft") {
         e.preventDefault();
-        state.stepFrame(-1);
+        if (state.document.source_format !== "Png") {
+          state.stepFrame(-1);
+        }
       } else if (e.key === "ArrowRight") {
         e.preventDefault();
-        state.stepFrame(1);
+        if (state.document.source_format !== "Png") {
+          state.stepFrame(1);
+        }
       } else if (!mod && e.key.toLowerCase() === "v") {
         state.setActiveTool("pan");
       } else if (!mod && e.key.toLowerCase() === "w") {
@@ -140,7 +146,9 @@ export function App() {
             <>
               <span className="text-zinc-600">•</span>
               <span className="font-mono">
-                Frame {selectedFrameIndex + 1} / {document.frames.length}
+                {document.source_format === "Png"
+                  ? "PNG Image"
+                  : `Frame ${selectedFrameIndex + 1} / ${document.frames.length}`}
               </span>
               <span className="text-zinc-600">•</span>
               <span>{VIEW_MODE_LABELS[viewMode]}</span>

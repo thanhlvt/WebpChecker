@@ -26,8 +26,8 @@ export function Inspector() {
           RIFF &amp; Frame Inspector
         </div>
         <p className="mt-3 leading-relaxed">
-          Open a WebP file to inspect RIFF chunks, VP8X feature flags, ANIM
-          looping parameters, and per-frame ANMF patch attributes.
+          Open a WebP or PNG file to inspect image properties, RIFF chunks, VP8X
+          feature flags, and per-frame attributes.
         </p>
       </aside>
     );
@@ -35,6 +35,54 @@ export function Inspector() {
 
   const { riff_metadata: riff, frames } = document;
   const frame = frames[selectedFrameIndex];
+
+  if (document.source_format === "Png") {
+    return (
+      <aside className="flex w-80 shrink-0 flex-col overflow-y-auto border-l border-zinc-800 bg-zinc-900/70 text-xs">
+        <div className="border-b border-zinc-800 p-3.5">
+          <h2 className="mb-2.5 text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
+            PNG Image
+          </h2>
+          <dl className="grid grid-cols-2 gap-y-1.5 text-zinc-300">
+            <dt className="text-zinc-500">Canvas</dt>
+            <dd className="text-right font-mono">
+              {document.canvas_width} × {document.canvas_height}
+            </dd>
+
+            <dt className="text-zinc-500">File Size</dt>
+            <dd className="text-right font-mono">
+              {formatBytes(riff.file_size)}
+            </dd>
+
+            <dt className="text-zinc-500">Format</dt>
+            <dd className="text-right">PNG (RGBA8)</dd>
+
+            <dt className="text-zinc-500">Alpha Channel</dt>
+            <dd className="text-right font-mono">
+              {riff.vp8x_flags.alpha ? "Yes" : "No"}
+            </dd>
+          </dl>
+        </div>
+
+        {frame && (
+          <div className="p-3.5">
+            <h2 className="mb-2.5 text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
+              Image Frame #1
+            </h2>
+            <dl className="grid grid-cols-2 gap-y-1.5 text-zinc-300">
+              <dt className="text-zinc-500">Compression</dt>
+              <dd className="text-right font-mono">{frame.compression}</dd>
+
+              <dt className="text-zinc-500">Payload</dt>
+              <dd className="text-right font-mono">
+                {formatBytes(frame.payload_bytes)}
+              </dd>
+            </dl>
+          </div>
+        )}
+      </aside>
+    );
+  }
 
   const vp8xBadges = [
     { label: "Animation", active: riff.vp8x_flags.animation },

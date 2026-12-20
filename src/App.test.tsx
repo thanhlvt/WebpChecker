@@ -6,6 +6,7 @@ import * as ipc from "./bridge/ipc";
 
 vi.mock("./bridge/ipc", () => ({
   openWebp: vi.fn(),
+  openImage: vi.fn(),
   getFrame: vi.fn(async () => new Uint8Array(8 * 8 * 4)),
   getThumbnail: vi.fn(async () => new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])),
   exportFrame: vi.fn(),
@@ -26,6 +27,7 @@ vi.mock("./bridge/ipc", () => ({
     can_redo: false,
   })),
   saveWebp: vi.fn(),
+  savePng: vi.fn(),
 }));
 
 describe("App", () => {
@@ -39,15 +41,18 @@ describe("App", () => {
       panX: 0,
       panY: 0,
       hoveredPixel: null,
+      isDirty: false,
+      isExportOpen: false,
+      activeTool: "pan",
       error: null,
     });
   });
 
   it("renders Toolbar, Viewport empty state, Inspector, and Status Bar", () => {
     render(<App />);
-    expect(screen.getByText("Open WebP")).toBeInTheDocument();
+    expect(screen.getByText("Open WebP / PNG")).toBeInTheDocument();
     expect(
-      screen.getByText("Drop an animated .webp file here or click Open WebP")
+      screen.getByText("Drop a .webp or .png file here or click Open WebP / PNG")
     ).toBeInTheDocument();
     expect(screen.getByText("RIFF & Frame Inspector")).toBeInTheDocument();
     expect(screen.getByText("No file loaded")).toBeInTheDocument();
@@ -165,5 +170,71 @@ describe("App", () => {
     fireEvent.keyDown(window, { key: "s", ctrlKey: true });
     expect(useEditorStore.getState().isExportOpen).toBe(true);
     expect(screen.getByRole("dialog", { name: "Export Animated WebP" })).toBeInTheDocument();
+  });
+
+  it("disables playback controls and Space shortcut when a PNG document is loaded", () => {
+    useEditorStore.setState({
+      document: {
+        file_path: "C:/pic.png",
+        file_name: "pic.png",
+        source_format: "Png",
+        canvas_width: 8,
+        canvas_height: 8,
+        loop_count: 0,
+        is_materialized: false,
+        can_undo: false,
+        can_redo: false,
+        riff_metadata: {
+          file_size: 100,
+          riff_size: 0,
+          canvas_width: 8,
+          canvas_height: 8,
+          is_animated: false,
+          has_vp8x: false,
+          vp8x_flags: {
+            icc: false,
+            alpha: true,
+            exif: false,
+            xmp: false,
+            animation: false,
+          },
+          bg_color: null,
+          loop_count: 0,
+          has_iccp: false,
+          has_exif: false,
+          has_xmp: false,
+          chunks: [],
+          anmf_frames: [],
+        },
+        frames: [
+          {
+            id: 1,
+            index: 0,
+            duration_ms: 0,
+            width: 8,
+            height: 8,
+            patch_x: 0,
+            patch_y: 0,
+            patch_width: 8,
+            patch_height: 8,
+            blend: null,
+            dispose: null,
+            compression: "Lossless",
+            has_alpha_chunk: false,
+            payload_bytes: 100,
+          },
+        ],
+      },
+      selectedFrameIndex: 0,
+      isPlaying: false,
+    });
+
+    render(<App />);
+    expect(screen.getByRole("button", { name: "Play" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Step forward" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save PNG" })).toBeEnabled();
+
+    fireEvent.keyDown(window, { code: "Space" });
+    expect(useEditorStore.getState().isPlaying).toBe(false);
   });
 });

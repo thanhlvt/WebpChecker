@@ -103,4 +103,21 @@ describe("Inspector", () => {
     expect(screen.getByText("80 × 40")).toBeInTheDocument();
     expect(screen.getByText("LossyWithAlpha")).toBeInTheDocument();
   });
+
+  it("displays PNG image metadata when a PNG document is loaded", () => {
+    const pngDoc: DocumentMeta = {
+      ...doc,
+      file_path: "C:/pic.png",
+      file_name: "pic.png",
+      source_format: "Png",
+      frames: [doc.frames[0]],
+    };
+    useEditorStore.setState({ document: pngDoc, selectedFrameIndex: 0 });
+    render(<Inspector />);
+
+    expect(screen.getByText("PNG Image")).toBeInTheDocument();
+    expect(screen.getByText("PNG (RGBA8)")).toBeInTheDocument();
+    expect(screen.getByText("Image Frame #1")).toBeInTheDocument();
+    expect(screen.queryByText("RIFF Container")).not.toBeInTheDocument();
+  });
 });

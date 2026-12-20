@@ -7,14 +7,17 @@ import type { DocumentMeta } from "../types/webp";
 
 vi.mock("../bridge/ipc", () => ({
   openWebp: vi.fn(),
+  openImage: vi.fn(),
   getFrame: vi.fn(),
   getThumbnail: vi.fn(),
   exportFrame: vi.fn(),
   replaceFrame: vi.fn(),
   insertFrames: vi.fn(),
+  updateFramePixels: vi.fn(),
   updateTimeline: vi.fn(),
   undo: vi.fn(),
   redo: vi.fn(),
+  savePng: vi.fn(),
 }));
 
 const doc: DocumentMeta = {
@@ -112,7 +115,7 @@ describe("Timeline", () => {
     render(<Timeline />);
     expect(
       screen.getByText(
-        "Timeline filmstrip will appear here once a WebP is opened"
+        "Timeline filmstrip will appear here once a WebP or PNG is opened"
       )
     ).toBeInTheDocument();
   });
@@ -182,5 +185,26 @@ describe("Timeline", () => {
     expect(screen.getByRole("menu")).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: "Export PNG" })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: "Insert Before" })).toBeInTheDocument();
+  });
+
+  it("disables animation actions when viewing a PNG document", async () => {
+    vi.mocked(ipc.getThumbnail).mockResolvedValue(
+      new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])
+    );
+    const pngDoc: DocumentMeta = {
+      ...doc,
+      file_path: "C:/single.png",
+      file_name: "single.png",
+      source_format: "Png",
+      frames: [doc.frames[0]],
+    };
+    useEditorStore.setState({ document: pngDoc, selectedFrameIndex: 0 });
+    render(<Timeline />);
+
+    expect(screen.getByText("PNG Image (Single Frame)")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Duplicate" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Delete" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Export PNG" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Replace" })).toBeEnabled();
   });
 });

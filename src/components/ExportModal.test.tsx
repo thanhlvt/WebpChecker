@@ -13,6 +13,7 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({
 
 vi.mock("../bridge/ipc", () => ({
   openWebp: vi.fn(),
+  openImage: vi.fn(),
   getFrame: vi.fn(),
   getThumbnail: vi.fn(),
   exportFrame: vi.fn(),
@@ -23,6 +24,7 @@ vi.mock("../bridge/ipc", () => ({
   undo: vi.fn(),
   redo: vi.fn(),
   saveWebp: vi.fn(),
+  savePng: vi.fn(),
 }));
 
 const sampleDoc: DocumentMeta = {
@@ -160,5 +162,66 @@ describe("ExportModal", () => {
     });
     expect(save).not.toHaveBeenCalled();
     expect(useEditorStore.getState().isDirty).toBe(false);
+  });
+
+  it("supports saving PNG and exporting Save As WebP when editing a PNG document", async () => {
+    const pngDoc: DocumentMeta = {
+      ...sampleDoc,
+      file_path: "C:/photo.png",
+      file_name: "photo.png",
+      source_format: "Png",
+    };
+    useEditorStore.setState({
+      document: pngDoc,
+      isExportOpen: true,
+      isDirty: true,
+    });
+
+    vi.mocked(ipc.savePng).mockResolvedValueOnce({
+      path: "C:/photo.png",
+      output_bytes: 1024,
+      original_bytes: 4096,
+      frame_count: 1,
+      elapsed_ms: 9,
+    });
+
+    render(<ExportModal />);
+    expect(
+      screen.getByRole("heading", { name: "Save PNG Image" })
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Save$/i }));
+    await waitFor(() => {
+      expect(ipc.savePng).toHaveBeenCalledWith("C:/photo.png");
+    });
+    expect(await screen.findByText(/Saved 1 frames in 9 ms/)).toBeInTheDocument();
+    expect(useEditorStore.getState().isDirty).toBe(false);
+
+    // Switch to WebP output format and Save As WebP...
+    fireEvent.click(screen.getByRole("button", { name: "WebP" }));
+    expect(
+      screen.getByRole("heading", { name: "Save As WebP" })
+    ).toBeInTheDocument();
+
+    vi.mocked(save).mockResolvedValueOnce("C:/photo.webp");
+    vi.mocked(ipc.saveWebp).mockResolvedValueOnce({
+      path: "C:/photo.webp",
+      output_bytes: 640,
+      original_bytes: 4096,
+      frame_count: 1,
+      elapsed_ms: 14,
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Save As WebP/i }));
+    await waitFor(() => {
+      expect(ipc.saveWebp).toHaveBeenCalledWith(
+        "C:/photo.webp",
+        expect.objectContaining({ lossless: true, exact: true }),
+        expect.any(Function)
+      );
+    });
+    // Exporting a WebP copy keeps the active PNG file_path intact
+    expect(useEditorStore.getState().document?.file_path).toBe("C:/photo.png");
+    expect(await screen.findByText(/Saved 1 frames in 14 ms/)).toBeInTheDocument();
   });
 });

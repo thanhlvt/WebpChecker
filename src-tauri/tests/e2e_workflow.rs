@@ -1,10 +1,12 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use webp_inspector_lib::state::{DocumentState, FrameData, TimelineAction};
+use webp_inspector_lib::state::{DocumentState, FrameData, SourceFormat, TimelineAction};
 use webp_inspector_lib::webp::decoder::load_file_bytes;
 use webp_inspector_lib::webp::encoder::{encode_animated_webp, EncodeOptions};
-use webp_inspector_lib::webp::image_io::{export_rgba_to_png_file, FitMode};
+use webp_inspector_lib::webp::image_io::{
+    encode_rgba_to_png, export_rgba_to_png_file, FitMode,
+};
 use webp_inspector_lib::webp::riff_parser::CompressionKind;
 
 struct TempDirGuard(PathBuf);
@@ -396,4 +398,96 @@ fn e2e_background_erase_and_overwrite_save_preserves_transparency() {
     assert_eq!(&px[0..4], &[0, 0, 0, 0]);
     let center_off = (3 * width as usize + 3) * 4;
     assert_eq!(&px[center_off..center_off + 4], &[20, 80, 220, 255]);
+}
+
+#[test]
+fn e2e_png_open_background_erase_save_png_and_save_as_webp() {
+    let tmp = TempDirGuard::new("webp_checker_png_e2e");
+    let width = 8u32;
+    let height = 8u32;
+
+    let mut rgba = solid_rgba(width, height, [245, 245, 245, 255]);
+    for y in 2..6 {
+        for x in 2..6 {
+            let off = (y * width as usize + x) * 4;
+            rgba[off..off + 4].copy_from_slice(&[30, 120, 240, 255]);
+        }
+    }
+
+    let png_path = tmp.path("photo.png");
+    export_rgba_to_png_file(&rgba, width, height, &png_path).expect("write fixture png");
+
+    let loaded = load_file_bytes(&png_path).expect("load png bytes");
+    let mut doc = DocumentState::from_bytes(
+        Some(png_path.to_string_lossy().into_owned()),
+        loaded,
+    )
+    .expect("open png document");
+    let meta = doc.document_meta();
+    assert_eq!(meta.source_format, SourceFormat::Png);
+    assert_eq!(meta.frames.len(), 1);
+    let fid = meta.frames[0].id;
+
+    // Erase outer border background
+    let mut edited = doc.get_frame_bytes(fid, false).expect("get png rgba");
+    for y in 0..height as usize {
+        for x in 0..width as usize {
+            if x < 2 || x >= 6 || y < 2 || y >= 6 {
+                let off = (y * width as usize + x) * 4;
+                edited[off..off + 4].fill(0);
+            }
+        }
+    }
+    doc.update_frame_rgba(fid, edited).expect("update png pixels");
+
+    // 1. Save back as PNG (overwrite) and reopen
+    let saved_png_bytes = encode_rgba_to_png(
+        &doc.get_frame_bytes(fid, false).unwrap(),
+        width,
+        height,
+        false,
+    )
+    .expect("encode edited png");
+    std::fs::write(&png_path, &saved_png_bytes).expect("overwrite png");
+
+    let reopened_png_bytes = load_file_bytes(&png_path).expect("reload png");
+    let mut reopened_png = DocumentState::from_bytes(
+        Some(png_path.to_string_lossy().into_owned()),
+        reopened_png_bytes,
+    )
+    .expect("reopen saved png");
+    assert_eq!(reopened_png.source_format, SourceFormat::Png);
+    let png_px = reopened_png
+        .get_frame_bytes(reopened_png.document_meta().frames[0].id, false)
+        .unwrap();
+    assert_eq!(&png_px[0..4], &[0, 0, 0, 0]);
+    let center_off = (3 * width as usize + 3) * 4;
+    assert_eq!(&png_px[center_off..center_off + 4], &[30, 120, 240, 255]);
+
+    // 2. Also Save As WebP from the edited PNG document and reopen
+    let webp_path = tmp.path("photo_converted.webp");
+    let webp_opts = EncodeOptions {
+        lossless: true,
+        quality: 90.0,
+        method: 4,
+        allow_mixed: false,
+        loop_count: 0,
+        exact: true,
+    };
+    let webp_bytes = encode_animated_webp(&doc.frames, width, height, &webp_opts, |_| {})
+        .expect("encode png as webp");
+    std::fs::write(&webp_path, &webp_bytes).expect("write converted webp");
+
+    let reopened_webp_bytes = load_file_bytes(&webp_path).expect("reload converted webp");
+    let mut reopened_webp = DocumentState::from_bytes(
+        Some(webp_path.to_string_lossy().into_owned()),
+        reopened_webp_bytes,
+    )
+    .expect("reopen converted webp");
+    assert_eq!(reopened_webp.source_format, SourceFormat::WebP);
+    let webp_px = reopened_webp
+        .get_frame_bytes(reopened_webp.document_meta().frames[0].id, false)
+        .unwrap();
+    assert_eq!(&webp_px[0..4], &[0, 0, 0, 0]);
+    assert_eq!(&webp_px[center_off..center_off + 4], &[30, 120, 240, 255]);
 }

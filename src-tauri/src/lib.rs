@@ -11,6 +11,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             commands::open_webp,
+            commands::open_image,
             commands::get_frame,
             commands::get_thumbnail,
             commands::export_frame,
@@ -21,6 +22,7 @@ pub fn run() {
             commands::undo,
             commands::redo,
             commands::save_webp,
+            commands::save_png,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

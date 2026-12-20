@@ -37,6 +37,7 @@ interface SortableFrameCardProps {
   frame: FrameMeta;
   index: number;
   active: boolean;
+  isPng: boolean;
   thumbUrl?: string;
   setItemRef: (el: HTMLDivElement | null) => void;
   onSelect: () => void;
@@ -48,6 +49,7 @@ function SortableFrameCard({
   frame,
   index,
   active,
+  isPng,
   thumbUrl,
   setItemRef,
   onSelect,
@@ -61,7 +63,7 @@ function SortableFrameCard({
     transform,
     transition,
     isDragging,
-  } = useSortable({ id: frame.id });
+  } = useSortable({ id: frame.id, disabled: isPng });
 
   const [draftDuration, setDraftDuration] = useState(String(frame.duration_ms));
 
@@ -131,28 +133,32 @@ function SortableFrameCard({
         <span className={active ? "text-sky-300" : "text-zinc-400"}>
           #{index + 1}
         </span>
-        <div
-          className="flex items-center"
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          <input
-            type="number"
-            min={0}
-            step={10}
-            aria-label={`Frame ${index + 1} duration`}
-            value={draftDuration}
-            onChange={(e) => setDraftDuration(e.target.value)}
-            onBlur={commit}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                commit();
-                (e.currentTarget as HTMLInputElement).blur();
-              }
-            }}
-            className="w-11 rounded border border-transparent bg-zinc-900 px-1 py-0.5 text-right text-[10px] text-zinc-300 outline-none focus:border-sky-500"
-          />
-          <span className="ml-0.5 text-zinc-500">ms</span>
-        </div>
+        {isPng ? (
+          <span className="text-zinc-500">PNG</span>
+        ) : (
+          <div
+            className="flex items-center"
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <input
+              type="number"
+              min={0}
+              step={10}
+              aria-label={`Frame ${index + 1} duration`}
+              value={draftDuration}
+              onChange={(e) => setDraftDuration(e.target.value)}
+              onBlur={commit}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  commit();
+                  (e.currentTarget as HTMLInputElement).blur();
+                }
+              }}
+              className="w-11 rounded border border-transparent bg-zinc-900 px-1 py-0.5 text-right text-[10px] text-zinc-300 outline-none focus:border-sky-500"
+            />
+            <span className="ml-0.5 text-zinc-500">ms</span>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -312,12 +318,15 @@ export function Timeline() {
       <section className="flex h-36 shrink-0 items-center justify-center border-t border-zinc-800 bg-zinc-900/60 text-xs text-zinc-500">
         <div className="flex items-center gap-2">
           <Film className="h-4 w-4 text-zinc-600" />
-          <span>Timeline filmstrip will appear here once a WebP is opened</span>
+          <span>
+            Timeline filmstrip will appear here once a WebP or PNG is opened
+          </span>
         </div>
       </section>
     );
   }
 
+  const isPng = document.source_format === "Png";
   const frames = document.frames;
   const activeFrame = frames[selectedFrameIndex];
   const totalDurationMs = frames.reduce((sum, f) => sum + f.duration_ms, 0);
@@ -330,11 +339,13 @@ export function Timeline() {
       <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-zinc-800/80 px-3 text-[11px] text-zinc-400">
         <div className="flex items-center gap-3">
           <span className="font-medium text-zinc-300">
-            Timeline ({frames.length} frames)
+            {isPng ? "PNG Image (Single Frame)" : `Timeline (${frames.length} frames)`}
           </span>
-          <span className="font-mono text-zinc-500">
-            Total: {totalDurationMs} ms
-          </span>
+          {!isPng && (
+            <span className="font-mono text-zinc-500">
+              Total: {totalDurationMs} ms
+            </span>
+          )}
           {document.is_materialized && (
             <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
               Edited
@@ -366,8 +377,9 @@ export function Timeline() {
             <button
               type="button"
               title="Duplicate selected frame"
+              disabled={isPng}
               onClick={() => void duplicateFrameAction(activeFrame.id)}
-              className="inline-flex items-center gap-1 rounded border border-zinc-800 bg-zinc-950 px-2 py-0.5 text-[11px] text-zinc-300 hover:bg-zinc-800"
+              className="inline-flex items-center gap-1 rounded border border-zinc-800 bg-zinc-950 px-2 py-0.5 text-[11px] text-zinc-300 hover:bg-zinc-800 disabled:opacity-35"
             >
               <Copy className="h-3 w-3" />
               Duplicate
@@ -375,7 +387,7 @@ export function Timeline() {
             <button
               type="button"
               title="Delete selected frame (Del)"
-              disabled={frames.length <= 1}
+              disabled={isPng || frames.length <= 1}
               onClick={() => void deleteFrameAction(activeFrame.id)}
               className="inline-flex items-center gap-1 rounded border border-zinc-800 bg-zinc-950 px-2 py-0.5 text-[11px] text-red-300 hover:bg-red-950/60 disabled:opacity-35"
             >
@@ -420,6 +432,7 @@ export function Timeline() {
                 frame={frame}
                 index={idx}
                 active={idx === selectedFrameIndex}
+                isPng={isPng}
                 thumbUrl={thumbUrls[frame.id]}
                 setItemRef={(el) => {
                   itemRefs.current[frame.id] = el;
@@ -482,13 +495,14 @@ export function Timeline() {
           <button
             type="button"
             role="menuitem"
+            disabled={isPng}
             onClick={() =>
               void handleInsertAt(
                 contextMenu.frameIndex,
                 frames[contextMenu.frameIndex]?.duration_ms ?? 100
               )
             }
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-zinc-800"
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-zinc-800 disabled:opacity-40"
           >
             <ImagePlus className="h-3.5 w-3.5" />
             Insert Before
@@ -496,13 +510,14 @@ export function Timeline() {
           <button
             type="button"
             role="menuitem"
+            disabled={isPng}
             onClick={() =>
               void handleInsertAt(
                 contextMenu.frameIndex + 1,
                 frames[contextMenu.frameIndex]?.duration_ms ?? 100
               )
             }
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-zinc-800"
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-zinc-800 disabled:opacity-40"
           >
             <ImagePlus className="h-3.5 w-3.5" />
             Insert After
@@ -510,8 +525,9 @@ export function Timeline() {
           <button
             type="button"
             role="menuitem"
+            disabled={isPng}
             onClick={() => void duplicateFrameAction(contextMenu.frameId)}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-zinc-800"
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-zinc-800 disabled:opacity-40"
           >
             <Copy className="h-3.5 w-3.5" />
             Duplicate
@@ -520,7 +536,7 @@ export function Timeline() {
           <button
             type="button"
             role="menuitem"
-            disabled={frames.length <= 1}
+            disabled={isPng || frames.length <= 1}
             onClick={() => void deleteFrameAction(contextMenu.frameId)}
             className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-red-300 hover:bg-red-950/60 disabled:opacity-40"
           >

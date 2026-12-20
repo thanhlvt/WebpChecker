@@ -8,6 +8,7 @@ import type { DocumentMeta } from "../types/webp";
 
 vi.mock("../bridge/ipc", () => ({
   openWebp: vi.fn(),
+  openImage: vi.fn(),
   getFrame: vi.fn(),
   getThumbnail: vi.fn(),
   exportFrame: vi.fn(),
@@ -18,6 +19,7 @@ vi.mock("../bridge/ipc", () => ({
   undo: vi.fn(),
   redo: vi.fn(),
   saveWebp: vi.fn(),
+  savePng: vi.fn(),
 }));
 
 if (typeof window.PointerEvent === "undefined") {

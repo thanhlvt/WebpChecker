@@ -2,7 +2,7 @@ import { create } from "zustand";
 import {
   exportFrame,
   insertFrames,
-  openWebp,
+  openImage,
   redo,
   replaceFrame,
   undo,
@@ -178,7 +178,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set({ isLoading: true, error: null, isPlaying: false });
     try {
       framePrefetcher.clear();
-      const doc = await openWebp(path);
+      const doc = await openImage(path);
       set((state) => ({
         document: doc,
         selectedFrameIndex: 0,
@@ -210,7 +210,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   stepFrame: (delta: number) => {
     const { document: doc, selectedFrameIndex, loopPlayback } = get();
-    if (!doc || doc.frames.length === 0) return;
+    if (!doc || doc.source_format === "Png" || doc.frames.length <= 1) return;
     const count = doc.frames.length;
     let next = selectedFrameIndex + delta;
     if (loopPlayback) {
@@ -224,7 +224,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   togglePlay: () => {
     const { document: doc, isPlaying, selectedFrameIndex, loopPlayback } =
       get();
-    if (!doc || doc.frames.length <= 1) return;
+    if (!doc || doc.source_format === "Png" || doc.frames.length <= 1) return;
     if (!isPlaying && !loopPlayback && selectedFrameIndex >= doc.frames.length - 1) {
       set({ selectedFrameIndex: 0, isPlaying: true });
       return;
@@ -234,7 +234,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   setPlaying: (isPlaying: boolean) => {
     const doc = get().document;
-    if (isPlaying && (!doc || doc.frames.length <= 1)) return;
+    if (isPlaying && (!doc || doc.source_format === "Png" || doc.frames.length <= 1)) {
+      return;
+    }
     set({ isPlaying });
   },
 
@@ -358,7 +360,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     durationMs: number,
     fitMode?: FitMode
   ) => {
-    if (imgPaths.length === 0) return;
+    const doc = get().document;
+    if (!doc || doc.source_format === "Png" || imgPaths.length === 0) return;
     const mode = fitMode ?? get().defaultFitMode;
     try {
       const snap = await insertFrames(index, imgPaths, durationMs, mode);
@@ -394,7 +397,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   deleteFrameAction: async (frameId: number) => {
     const doc = get().document;
-    if (!doc) return;
+    if (!doc || doc.source_format === "Png") return;
     const deletedIndex = doc.frames.findIndex((f) => f.id === frameId);
     try {
       const snap = await updateTimeline({ type: "Delete", frame_id: frameId });
@@ -413,7 +416,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   duplicateFrameAction: async (frameId: number) => {
     const doc = get().document;
-    if (!doc) return;
+    if (!doc || doc.source_format === "Png") return;
     const idx = doc.frames.findIndex((f) => f.id === frameId);
     try {
       const snap = await updateTimeline({

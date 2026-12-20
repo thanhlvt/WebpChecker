@@ -10,6 +10,8 @@ export type CompressionKind =
 
 export type FitMode = "PadCenter" | "Contain" | "Cover" | "Stretch";
 
+export type SourceFormat = "WebP" | "Png";
+
 export interface Vp8xFlags {
   icc: boolean;
   alpha: boolean;
@@ -75,6 +77,7 @@ export interface FrameMeta {
 export interface DocumentMeta {
   file_path: string | null;
   file_name: string;
+  source_format?: SourceFormat;
   canvas_width: number;
   canvas_height: number;
   loop_count: number;

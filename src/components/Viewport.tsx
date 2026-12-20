@@ -165,11 +165,12 @@ export function Viewport() {
           setIsDraggingFile(false);
         } else if (event.payload.type === "drop") {
           setIsDraggingFile(false);
-          const webpPath = event.payload.paths.find((p) =>
-            p.toLowerCase().endsWith(".webp")
-          );
-          if (webpPath) {
-            void openFile(webpPath);
+          const supportedPath = event.payload.paths.find((p) => {
+            const lower = p.toLowerCase();
+            return lower.endsWith(".webp") || lower.endsWith(".png");
+          });
+          if (supportedPath) {
+            void openFile(supportedPath);
           }
         }
       })
@@ -751,7 +752,7 @@ export function Viewport() {
             <div className="rounded-xl border border-dashed border-zinc-800 bg-zinc-900/70 px-10 py-12 text-center shadow-xl">
               <Upload className="mx-auto mb-3 h-8 w-8 text-sky-400" />
               <p className="text-sm font-medium text-zinc-200">
-                Drop an animated .webp file here or click Open WebP
+                Drop a .webp or .png file here or click Open WebP / PNG
               </p>
               <p className="mt-1 text-xs text-zinc-500">
                 WebGL2 Straight-Alpha Inspector · Pan with drag · Zoom with wheel
@@ -769,7 +770,7 @@ export function Viewport() {
         {isDraggingFile && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center border-2 border-dashed border-sky-400 bg-sky-950/40 backdrop-blur-[1px]">
             <p className="rounded-lg bg-zinc-900/90 px-4 py-2 text-sm font-medium text-sky-300">
-              Drop .webp file to inspect
+              Drop .webp or .png file to inspect
             </p>
           </div>
         )}

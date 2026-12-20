@@ -13,6 +13,10 @@ export async function openWebp(path: string): Promise<DocumentMeta> {
   return invoke<DocumentMeta>("open_webp", { path });
 }
 
+export async function openImage(path: string): Promise<DocumentMeta> {
+  return invoke<DocumentMeta>("open_image", { path });
+}
+
 export async function getFrame(
   frameId: number,
   rawPatch = false
@@ -103,4 +107,8 @@ export async function saveWebp(
     options,
     onProgress: channel,
   });
+}
+
+export async function savePng(path: string): Promise<SaveStats> {
+  return invoke<SaveStats>("save_png", { path });
 }

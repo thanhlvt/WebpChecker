@@ -69,7 +69,7 @@ export function Toolbar() {
     try {
       const selected = await open({
         multiple: false,
-        filters: [{ name: "WebP Images", extensions: ["webp"] }],
+        filters: [{ name: "WebP & PNG Images", extensions: ["webp", "png"] }],
       });
       if (typeof selected === "string" && selected.length > 0) {
         await openFile(selected);
@@ -111,12 +111,17 @@ export function Toolbar() {
     }
   };
 
+  const isPng = document?.source_format === "Png";
+
   const canInspectRawPatch =
     Boolean(document) &&
+    !isPng &&
     !document?.is_materialized &&
     Boolean(document?.riff_metadata.is_animated);
 
-  const hasMultipleFrames = Boolean(document && document.frames.length > 1);
+  const hasMultipleFrames = Boolean(
+    document && !isPng && document.frames.length > 1
+  );
 
   return (
     <header className="flex h-12 shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-zinc-800 bg-zinc-900/90 px-3">
@@ -128,21 +133,26 @@ export function Toolbar() {
           className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-sky-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-sky-500 disabled:opacity-50"
         >
           <FolderOpen className="h-3.5 w-3.5" />
-          Open WebP
+          Open WebP / PNG
         </button>
 
         <button
           type="button"
           disabled={!document}
           onClick={() => setExportOpen(true)}
-          title="Save Animated WebP (Ctrl+S)"
+          title={
+            isPng
+              ? "Save PNG / Save As WebP (Ctrl+S)"
+              : "Save Animated WebP (Ctrl+S)"
+          }
           className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-emerald-500 disabled:opacity-40"
         >
           <Save className="h-3.5 w-3.5" />
-          Save WebP
+          {isPng ? "Save PNG" : "Save WebP"}
           {isDirty && (
             <span
-              aria-label="Unsaved changes"
+              title="Unsaved changes"
+              aria-hidden="true"
               className="h-1.5 w-1.5 rounded-full bg-amber-300"
             />
           )}
@@ -173,9 +183,13 @@ export function Toolbar() {
 
         <button
           type="button"
-          disabled={!document}
+          disabled={!document || isPng}
           onClick={handleImportFramesClick}
-          title="Import images after current frame"
+          title={
+            isPng
+              ? "Adding frames is only available for WebP animations"
+              : "Import images after current frame"
+          }
           className="inline-flex shrink-0 items-center gap-1 rounded-md border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-xs font-medium text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-40"
         >
           <ImagePlus className="h-3.5 w-3.5 text-emerald-400" />

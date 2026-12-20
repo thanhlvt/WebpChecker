@@ -5,6 +5,7 @@ import type { DocumentMeta } from "../types/webp";
 
 vi.mock("../bridge/ipc", () => ({
   openWebp: vi.fn(),
+  openImage: vi.fn(),
   getFrame: vi.fn(),
   exportFrame: vi.fn(),
   replaceFrame: vi.fn(),
@@ -13,6 +14,7 @@ vi.mock("../bridge/ipc", () => ({
   updateTimeline: vi.fn(),
   undo: vi.fn(),
   redo: vi.fn(),
+  savePng: vi.fn(),
 }));
 
 const sampleDoc: DocumentMeta = {
@@ -101,7 +103,7 @@ describe("useEditorStore", () => {
   });
 
   it("opens a document and clamps frame selection", async () => {
-    vi.mocked(ipc.openWebp).mockResolvedValueOnce(sampleDoc);
+    vi.mocked(ipc.openImage).mockResolvedValueOnce(sampleDoc);
 
     await useEditorStore.getState().openFile("C:/test/anim.webp");
     expect(useEditorStore.getState().document?.file_name).toBe("anim.webp");
@@ -132,14 +134,14 @@ describe("useEditorStore", () => {
   });
 
   it("records errors when openWebp rejects", async () => {
-    vi.mocked(ipc.openWebp).mockRejectedValueOnce(new Error("Invalid RIFF"));
+    vi.mocked(ipc.openImage).mockRejectedValueOnce(new Error("Invalid RIFF"));
     await useEditorStore.getState().openFile("bad.webp");
     expect(useEditorStore.getState().error).toBe("Invalid RIFF");
     expect(useEditorStore.getState().isLoading).toBe(false);
   });
 
   it("applies timeline edits, undo/redo, and updates revisions", async () => {
-    vi.mocked(ipc.openWebp).mockResolvedValueOnce(sampleDoc);
+    vi.mocked(ipc.openImage).mockResolvedValueOnce(sampleDoc);
     await useEditorStore.getState().openFile("C:/test/anim.webp");
     const rev0 = useEditorStore.getState().editRevision;
 
@@ -184,7 +186,7 @@ describe("useEditorStore", () => {
   });
 
   it("manages background eraser tools, commits frame pixels, and tracks dirty/saved state", async () => {
-    vi.mocked(ipc.openWebp).mockResolvedValueOnce(sampleDoc);
+    vi.mocked(ipc.openImage).mockResolvedValueOnce(sampleDoc);
     await useEditorStore.getState().openFile("C:/test/anim.webp");
     expect(useEditorStore.getState().isDirty).toBe(false);
 
@@ -219,5 +221,43 @@ describe("useEditorStore", () => {
     expect(useEditorStore.getState().document?.file_name).toBe(
       "anim_saved.webp"
     );
+  });
+
+  it("blocks playback and multi-frame edits when a PNG document is opened while allowing pixel edits", async () => {
+    const pngDoc: DocumentMeta = {
+      ...sampleDoc,
+      file_path: "C:/test/photo.png",
+      file_name: "photo.png",
+      source_format: "Png",
+      frames: [{ ...sampleDoc.frames[0], duration_ms: 0 }],
+    };
+    vi.mocked(ipc.openImage).mockResolvedValueOnce(pngDoc);
+    await useEditorStore.getState().openFile("C:/test/photo.png");
+
+    useEditorStore.getState().togglePlay();
+    useEditorStore.getState().setPlaying(true);
+    useEditorStore.getState().stepFrame(1);
+    expect(useEditorStore.getState().isPlaying).toBe(false);
+    expect(useEditorStore.getState().selectedFrameIndex).toBe(0);
+
+    await useEditorStore
+      .getState()
+      .insertFramesAction(0, ["C:/extra.png"], 100, "PadCenter");
+    await useEditorStore.getState().duplicateFrameAction(1);
+    await useEditorStore.getState().deleteFrameAction(1);
+    expect(ipc.insertFrames).not.toHaveBeenCalled();
+    expect(ipc.updateTimeline).not.toHaveBeenCalled();
+
+    vi.mocked(ipc.updateFramePixels).mockResolvedValueOnce({
+      frames: pngDoc.frames,
+      is_materialized: true,
+      can_undo: true,
+      can_redo: false,
+    });
+    await useEditorStore
+      .getState()
+      .commitFramePixelsAction(1, new Uint8Array(128 * 128 * 4));
+    expect(ipc.updateFramePixels).toHaveBeenCalledTimes(1);
+    expect(useEditorStore.getState().isDirty).toBe(true);
   });
 });
